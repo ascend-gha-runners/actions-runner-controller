@@ -38,6 +38,7 @@ import (
 	"github.com/actions/actions-runner-controller/apis/actions.github.com/v1alpha1/appconfig"
 	"github.com/actions/actions-runner-controller/controllers/actions.github.com/metrics"
 	"github.com/actions/actions-runner-controller/github/actions"
+	"github.com/actions/actions-runner-controller/hash"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 )
@@ -290,7 +291,7 @@ func (r *AutoscalingListenerReconciler) Reconcile(ctx context.Context, req ctrl.
 		return ctrl.Result{}, err
 	}
 
-	if done, result, err := r.reconcileClusterRBAC(ctx, autoscalingListener, serviceAccount, log); done {
+	if done, result, err := r.reconcileClusterRBAC(ctx, &autoscalingListener, &serviceAccount, log); done {
 		return result, err
 	}
 
@@ -838,7 +839,6 @@ func (r *AutoscalingListenerReconciler) createRoleBindingForListener(ctx context
 	return ctrl.Result{Requeue: true}, nil
 }
 
-
 // reconcileClusterRBAC ensures the ClusterRole and ClusterRoleBinding for the listener exist.
 // If the controller lacks permission to manage ClusterRoles/ClusterRoleBindings, it logs a warning
 // and continues — the listener pod will still be created, but resource checking will be skipped.
@@ -908,7 +908,6 @@ func (r *AutoscalingListenerReconciler) updateClusterRoleForListener(ctx context
 	logger.Info("Updated listener cluster role", "name", updatedClusterRole.Name)
 	return ctrl.Result{Requeue: true}, nil
 }
-
 
 func (r *AutoscalingListenerReconciler) createClusterRoleForListener(ctx context.Context, autoscalingListener *v1alpha1.AutoscalingListener, logger logr.Logger) (ctrl.Result, error) {
 	newClusterRole := r.newScaleSetListenerClusterRole(autoscalingListener)

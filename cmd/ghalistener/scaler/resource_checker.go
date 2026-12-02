@@ -9,8 +9,8 @@ import (
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/kubernetes"
@@ -27,6 +27,9 @@ type ResourceChecker interface {
 	// AdjustCount returns the true cluster capacity (running + additional feasible runners),
 	// used to dynamically update maxRunners reported to GitHub.
 	AdjustCount(ctx context.Context) (capacity int, err error)
+	// LimitReason returns why the last AdjustCount call was capacity limited.
+	// It is empty when capacity was not constrained.
+	LimitReason() string
 }
 
 // ersGetter abstracts fetching an EphemeralRunnerSet so tests can inject a fake.
@@ -40,6 +43,7 @@ type KubernetesResourceChecker struct {
 	ephemeralRunnerSetNS   string
 	ephemeralRunnerSetName string
 	logger                 *slog.Logger
+	limitReason            string
 	// ersGetter is set to a real k8s REST call in production; overridable in tests.
 	ersGetter ersGetter
 }
@@ -166,6 +170,7 @@ func jobArchNodeSelector(annotations map[string]string) map[string]string {
 // however many more can be scheduled given available resources. This value is
 // used to update maxRunners reported to GitHub so it reflects real capacity.
 func (c *KubernetesResourceChecker) AdjustCount(ctx context.Context) (int, error) {
+	c.limitReason = ""
 	ers, err := c.ersGetter(ctx, c.ephemeralRunnerSetNS, c.ephemeralRunnerSetName)
 	if err != nil {
 		return 0, fmt.Errorf("fetch EphemeralRunnerSet: %w", err)
@@ -261,6 +266,7 @@ func (c *KubernetesResourceChecker) AdjustCount(ctx context.Context) (int, error
 		)
 		if totalFeasible < capacity {
 			capacity = totalFeasible
+			c.limitReason = ScaleFailureReasonENOSPC
 		}
 	}
 
@@ -273,10 +279,16 @@ func (c *KubernetesResourceChecker) AdjustCount(ctx context.Context) (int, error
 	} else if queueCapacity < capacity {
 		c.logger.Info("Volcano queue limits capacity", "queueCapacity", queueCapacity, "nodeCapacity", capacity)
 		capacity = queueCapacity
+		c.limitReason = ScaleFailureReasonQuota
 	}
 
 	c.logger.Info("Final capacity after queue check", "capacity", capacity)
 	return capacity, nil
+}
+
+// LimitReason returns the constraint that limited the last AdjustCount result.
+func (c *KubernetesResourceChecker) LimitReason() string {
+	return c.limitReason
 }
 
 // volcanoQueueCapacity reads the Volcano Queue referenced by the runner pod

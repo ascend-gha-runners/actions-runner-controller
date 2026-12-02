@@ -25,6 +25,7 @@ const (
 	labelKeyJobWorkflowTarget       = "job_workflow_target"
 	labelKeyEventName               = "event_name"
 	labelKeyJobResult               = "job_result"
+	labelKeyReason                  = "reason"
 )
 
 const (
@@ -46,6 +47,10 @@ const (
 	MetricCompletedJobsTotal          = "gha_completed_jobs_total"
 	MetricJobStartupDurationSeconds   = "gha_job_startup_duration_seconds"
 	MetricJobExecutionDurationSeconds = "gha_job_execution_duration_seconds"
+
+	// MetricScaleFailuresTotal intentionally has no "gha_" prefix so that the
+	// status page can consume a component-neutral scale failure signal.
+	MetricScaleFailuresTotal = "runner_scale_failures_total"
 )
 
 type metricsHelpRegistry struct {
@@ -58,6 +63,7 @@ var metricsHelp = metricsHelpRegistry{
 	counters: map[string]string{
 		MetricStartedJobsTotal:   "Total number of jobs started.",
 		MetricCompletedJobsTotal: "Total number of jobs completed.",
+		MetricScaleFailuresTotal: "Total number of runner scale failures by reason.",
 	},
 	gauges: map[string]string{
 		MetricAssignedJobs:      "Number of jobs assigned to this scale set.",
@@ -112,9 +118,15 @@ type ServerExporter interface {
 	ListenAndServe(ctx context.Context) error
 }
 
+// ScaleFailureRecorder records why the listener could not scale the runner set.
+type ScaleFailureRecorder interface {
+	RecordScaleFailure(reason string)
+}
+
 var (
-	_ Recorder       = &discard{}
-	_ ServerExporter = &exporter{}
+	_ Recorder             = &discard{}
+	_ ServerExporter       = &exporter{}
+	_ ScaleFailureRecorder = &exporter{}
 )
 
 var Discard Recorder = &discard{}
@@ -179,6 +191,9 @@ var defaultMetrics = v1alpha1.MetricsConfig{
 				labelKeyEventName,
 				labelKeyJobResult,
 			},
+		},
+		MetricScaleFailuresTotal: {
+			Labels: []string{labelKeyReason},
 		},
 	},
 	Gauges: map[string]*v1alpha1.GaugeMetric{
@@ -373,10 +388,17 @@ func installMetrics(config v1alpha1.MetricsConfig, reg *prometheus.Registry, log
 			)
 			continue
 		}
+		subsystem := githubScaleSetSubsystem
+		metricName := strings.TrimPrefix(name, githubScaleSetSubsystemPrefix)
+		if name == MetricScaleFailuresTotal {
+			// Keep the component-neutral name requested by the status page.
+			subsystem = ""
+			metricName = name
+		}
 		c := prometheus.V2.NewCounterVec(prometheus.CounterVecOpts{
 			CounterOpts: prometheus.CounterOpts{
-				Subsystem: githubScaleSetSubsystem,
-				Name:      strings.TrimPrefix(name, githubScaleSetSubsystemPrefix),
+				Subsystem: subsystem,
+				Name:      metricName,
 				Help:      help,
 			},
 			VariableLabels: prometheus.UnconstrainedLabels(cfg.Labels),
@@ -504,6 +526,10 @@ func (e *exporter) RecordJobCompleted(msg *scaleset.JobCompleted) {
 
 func (e *exporter) RecordDesiredRunners(count int) {
 	e.setGauge(MetricDesiredRunners, e.scaleSetLabels, float64(count))
+}
+
+func (e *exporter) RecordScaleFailure(reason string) {
+	e.incCounter(MetricScaleFailuresTotal, prometheus.Labels{labelKeyReason: reason})
 }
 
 type discard struct{}

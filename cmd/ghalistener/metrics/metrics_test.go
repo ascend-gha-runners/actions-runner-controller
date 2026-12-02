@@ -6,6 +6,7 @@ import (
 
 	"github.com/actions/actions-runner-controller/apis/actions.github.com/v1alpha1"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -235,6 +236,42 @@ func TestNewExporter(t *testing.T) {
 		require.NotNil(t, exporter.srv)
 		assert.Equal(t, config.ServerAddr, exporter.srv.Addr)
 	})
+}
+
+func TestRecordScaleFailure(t *testing.T) {
+	exporter, ok := NewExporter(ExporterConfig{
+		ScaleSetName:      "test-scale-set",
+		ScaleSetNamespace: "test-namespace",
+		Organization:      "org",
+		Repository:        "repo",
+		ServerAddr:        ":6060",
+		ServerEndpoint:    "/metrics",
+		Logger:            discardLogger,
+		Metrics:           nil,
+	}).(*exporter)
+	require.True(t, ok)
+
+	for _, reason := range []string{"enospc", "quota", "timeout"} {
+		exporter.RecordScaleFailure(reason)
+	}
+
+	counter, ok := exporter.counters[MetricScaleFailuresTotal]
+	require.True(t, ok)
+	assert.Equal(t, float64(1), testutil.ToFloat64(counter.counter.WithLabelValues("enospc")))
+	assert.Equal(t, float64(1), testutil.ToFloat64(counter.counter.WithLabelValues("quota")))
+	assert.Equal(t, float64(1), testutil.ToFloat64(counter.counter.WithLabelValues("timeout")))
+
+	// The status page consumes the component-neutral name without a "gha_" prefix.
+	reg := prometheus.NewRegistry()
+	installed := installMetrics(defaultMetrics, reg, discardLogger)
+	installed.counters[MetricScaleFailuresTotal].counter.WithLabelValues("enospc").Inc()
+	families, err := reg.Gather()
+	require.NoError(t, err)
+	var names []string
+	for _, family := range families {
+		names = append(names, family.GetName())
+	}
+	assert.Contains(t, names, MetricScaleFailuresTotal)
 }
 
 func TestExporterConfigDefaults(t *testing.T) {
