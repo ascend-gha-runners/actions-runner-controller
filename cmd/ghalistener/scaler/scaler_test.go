@@ -495,6 +495,47 @@ func TestHandleDesiredRunnerCount_NoFailureWhenIdleAndCheckerErrors(t *testing.T
 	assert.Empty(t, recorder.reasons)
 }
 
+func TestHandleDesiredRunnerCount_NoFailureForMinRunnersWithoutJobs(t *testing.T) {
+	recorder := &fakeScaleFailureRecorder{}
+	w := &Scaler{
+		config:        Config{MinRunners: 2, MaxRunners: 10},
+		targetRunners: -1,
+		patchSeq:      -1,
+		logger:        discardLogger,
+		resourceChecker: &mockResourceChecker{
+			err: errors.New("node list timed out"),
+		},
+		scaleFailureRecorder: recorder,
+		originalMaxRunners:   10,
+	}
+
+	assert.Panics(t, func() {
+		w.HandleDesiredRunnerCount(context.Background(), 0) //nolint:errcheck
+	})
+	assert.Empty(t, recorder.reasons)
+}
+
+func TestHandleDesiredRunnerCount_NoCapacityFailureForMinRunnersWithoutJobs(t *testing.T) {
+	recorder := &fakeScaleFailureRecorder{}
+	w := &Scaler{
+		config:        Config{MinRunners: 2, MaxRunners: 10},
+		targetRunners: -1,
+		patchSeq:      -1,
+		logger:        discardLogger,
+		resourceChecker: &mockResourceChecker{
+			adjusted:    1,
+			limitReason: ScaleFailureReasonENOSPC,
+		},
+		scaleFailureRecorder: recorder,
+		originalMaxRunners:   10,
+	}
+
+	assert.Panics(t, func() {
+		w.HandleDesiredRunnerCount(context.Background(), 0) //nolint:errcheck
+	})
+	assert.Empty(t, recorder.reasons)
+}
+
 func TestHandleDesiredRunnerCount_CountsEveryCapacityLimitedEvaluation(t *testing.T) {
 	recorder := &fakeScaleFailureRecorder{}
 	w := &Scaler{
