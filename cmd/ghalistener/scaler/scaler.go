@@ -136,6 +136,16 @@ func (w *Scaler) recordScaleFailure(reason string) {
 	w.scaleFailureRecorder.RecordScaleFailure(reason)
 }
 
+// scaleUpRequested reports whether this reconciliation would increase the
+// target runner count compared with the last applied target.
+func (w *Scaler) scaleUpRequested(count int) bool {
+	if count <= 0 {
+		return false
+	}
+	target := min(w.config.MinRunners+count, w.originalMaxRunners)
+	return target > w.targetRunners
+}
+
 // HandleJobStarted updates the job information for the ephemeral runner when a job is started.
 // It takes a context and a jobInfo parameter which contains the details of the started job.
 // This update marks the ephemeral runner so that the controller would have more context
@@ -224,9 +234,10 @@ func (w *Scaler) HandleDesiredRunnerCount(ctx context.Context, count int) (int, 
 		capacity, err := w.resourceChecker.AdjustCount(ctx)
 		if err != nil {
 			w.logger.Warn("Resource check failed, proceeding without check", "error", err)
-			// Only count job-driven scale failures. A minRunners floor without
-			// pending jobs does not represent a failed scale-up.
-			if count > 0 {
+			// count is TotalAssignedJobs (running + waiting), so count > 0 only
+			// means the scale set is in use. Only record a failure when this
+			// reconciliation would actually increase the target runner count.
+			if w.scaleUpRequested(count) {
 				w.recordScaleFailure(ScaleFailureReasonTimeout)
 			}
 		} else {
