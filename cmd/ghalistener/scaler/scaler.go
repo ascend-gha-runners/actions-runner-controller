@@ -224,7 +224,11 @@ func (w *Scaler) HandleDesiredRunnerCount(ctx context.Context, count int) (int, 
 		capacity, err := w.resourceChecker.AdjustCount(ctx)
 		if err != nil {
 			w.logger.Warn("Resource check failed, proceeding without check", "error", err)
-			w.recordScaleFailure(ScaleFailureReasonTimeout)
+			// Only count a check failure when runners are actually wanted, so an idle
+			// scale set does not report a scale failure without pending demand.
+			if w.config.MinRunners+count > 0 {
+				w.recordScaleFailure(ScaleFailureReasonTimeout)
+			}
 		} else {
 			effectiveMax := min(capacity, w.originalMaxRunners)
 			w.config.MaxRunners = effectiveMax

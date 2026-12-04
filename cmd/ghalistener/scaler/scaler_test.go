@@ -442,7 +442,7 @@ func TestHandleDesiredRunnerCount_RecordsTimeoutOnCheckerError(t *testing.T) {
 		patchSeq:      -1,
 		logger:        discardLogger,
 		resourceChecker: &mockResourceChecker{
-			err: errors.New("api timeout"),
+			err: context.DeadlineExceeded,
 		},
 		scaleFailureRecorder: recorder,
 		originalMaxRunners:   10,
@@ -453,6 +453,72 @@ func TestHandleDesiredRunnerCount_RecordsTimeoutOnCheckerError(t *testing.T) {
 		w.HandleDesiredRunnerCount(context.Background(), 5) //nolint:errcheck
 	})
 	assert.Equal(t, []string{ScaleFailureReasonTimeout}, recorder.reasons)
+}
+
+func TestHandleDesiredRunnerCount_RecordsTimeoutOnNonTimeoutCheckerError(t *testing.T) {
+	recorder := &fakeScaleFailureRecorder{}
+	w := &Scaler{
+		config:        Config{MinRunners: 0, MaxRunners: 10},
+		targetRunners: -1,
+		patchSeq:      -1,
+		logger:        discardLogger,
+		resourceChecker: &mockResourceChecker{
+			err: errors.New("failed to parse job resource annotations"),
+		},
+		scaleFailureRecorder: recorder,
+		originalMaxRunners:   10,
+	}
+
+	assert.Panics(t, func() {
+		w.HandleDesiredRunnerCount(context.Background(), 5) //nolint:errcheck
+	})
+	assert.Equal(t, []string{ScaleFailureReasonTimeout}, recorder.reasons)
+}
+
+func TestHandleDesiredRunnerCount_NoFailureWhenIdleAndCheckerErrors(t *testing.T) {
+	recorder := &fakeScaleFailureRecorder{}
+	w := &Scaler{
+		config:        Config{MinRunners: 0, MaxRunners: 10},
+		targetRunners: -1,
+		patchSeq:      -1,
+		logger:        discardLogger,
+		resourceChecker: &mockResourceChecker{
+			err: errors.New("node list timed out"),
+		},
+		scaleFailureRecorder: recorder,
+		originalMaxRunners:   10,
+	}
+
+	assert.Panics(t, func() {
+		w.HandleDesiredRunnerCount(context.Background(), 0) //nolint:errcheck
+	})
+	assert.Empty(t, recorder.reasons)
+}
+
+func TestHandleDesiredRunnerCount_CountsEveryCapacityLimitedEvaluation(t *testing.T) {
+	recorder := &fakeScaleFailureRecorder{}
+	w := &Scaler{
+		config:        Config{MinRunners: 0, MaxRunners: 10},
+		targetRunners: -1,
+		patchSeq:      -1,
+		logger:        discardLogger,
+		resourceChecker: &mockResourceChecker{
+			adjusted:    0,
+			limitReason: ScaleFailureReasonQuota,
+		},
+		scaleFailureRecorder: recorder,
+		originalMaxRunners:   10,
+	}
+
+	for i := 0; i < 3; i++ {
+		_, err := w.HandleDesiredRunnerCount(context.Background(), 5)
+		require.NoError(t, err)
+	}
+	assert.Equal(t, []string{
+		ScaleFailureReasonQuota,
+		ScaleFailureReasonQuota,
+		ScaleFailureReasonQuota,
+	}, recorder.reasons)
 }
 
 func TestHandleDesiredRunnerCount_NoFailureWhenCapacitySufficient(t *testing.T) {
