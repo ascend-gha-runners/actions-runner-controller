@@ -114,6 +114,13 @@ func run(ctx context.Context, config *config.Config) error {
 		return fmt.Errorf("failed to create new listener: %w", err)
 	}
 
+	scalerOptions := []scaler.Option{
+		scaler.WithLogger(logger.With("component", "worker")),
+		scaler.WithSetMaxRunners(listener.SetMaxRunners),
+	}
+	if recorder, ok := metricsExporter.(metrics.ScaleFailureRecorder); ok {
+		scalerOptions = append(scalerOptions, scaler.WithScaleFailureRecorder(recorder))
+	}
 	scaler, err := scaler.New(
 		scaler.Config{
 			EphemeralRunnerSetNamespace: config.EphemeralRunnerSetNamespace,
@@ -121,8 +128,7 @@ func run(ctx context.Context, config *config.Config) error {
 			MaxRunners:                  config.MaxRunners,
 			MinRunners:                  config.MinRunners,
 		},
-		scaler.WithLogger(logger.With("component", "worker")),
-		scaler.WithSetMaxRunners(listener.SetMaxRunners),
+		scalerOptions...,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to create new kubernetes worker: %w", err)

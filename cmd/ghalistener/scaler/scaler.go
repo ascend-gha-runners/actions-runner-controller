@@ -19,6 +19,18 @@ import (
 
 type Option func(*Scaler)
 
+// Reasons recorded by runner_scale_failures_total.
+const (
+	ScaleFailureReasonENOSPC  = "enospc"
+	ScaleFailureReasonQuota   = "quota"
+	ScaleFailureReasonTimeout = "timeout"
+)
+
+// ScaleFailureRecorder records why a requested scale-up could not be satisfied.
+type ScaleFailureRecorder interface {
+	RecordScaleFailure(reason string)
+}
+
 func WithLogger(logger *slog.Logger) Option {
 	return func(w *Scaler) {
 		w.logger = logger
@@ -28,6 +40,12 @@ func WithLogger(logger *slog.Logger) Option {
 func WithResourceChecker(rc ResourceChecker) Option {
 	return func(w *Scaler) {
 		w.resourceChecker = rc
+	}
+}
+
+func WithScaleFailureRecorder(r ScaleFailureRecorder) Option {
+	return func(w *Scaler) {
+		w.scaleFailureRecorder = r
 	}
 }
 
@@ -52,11 +70,12 @@ type Scaler struct {
 	targetRunners int
 	patchSeq      int
 	// dirty is set when there are any events handled before the desired count is called.
-	dirty              bool
-	logger             *slog.Logger
-	resourceChecker    ResourceChecker
-	setMaxRunners      func(int)
-	originalMaxRunners int // preserves the configured upper bound
+	dirty                bool
+	logger               *slog.Logger
+	resourceChecker      ResourceChecker
+	scaleFailureRecorder ScaleFailureRecorder
+	setMaxRunners        func(int)
+	originalMaxRunners   int // preserves the configured upper bound
 }
 
 var _ listener.Scaler = (*Scaler)(nil)
@@ -108,6 +127,23 @@ func (w *Scaler) applyDefaults() error {
 	}
 
 	return nil
+}
+
+func (w *Scaler) recordScaleFailure(reason string) {
+	if w.scaleFailureRecorder == nil {
+		return
+	}
+	w.scaleFailureRecorder.RecordScaleFailure(reason)
+}
+
+// scaleUpRequested reports whether this reconciliation would increase the
+// target runner count compared with the last applied target.
+func (w *Scaler) scaleUpRequested(count int) bool {
+	if count <= 0 {
+		return false
+	}
+	target := min(w.config.MinRunners+count, w.config.MaxRunners)
+	return target > w.targetRunners
 }
 
 // HandleJobStarted updates the job information for the ephemeral runner when a job is started.
@@ -198,11 +234,27 @@ func (w *Scaler) HandleDesiredRunnerCount(ctx context.Context, count int) (int, 
 		capacity, err := w.resourceChecker.AdjustCount(ctx)
 		if err != nil {
 			w.logger.Warn("Resource check failed, proceeding without check", "error", err)
+			// count is TotalAssignedJobs (running + waiting), so count > 0 only
+			// means the scale set is in use. Only record a failure when this
+			// reconciliation would actually increase the target runner count.
+			if w.scaleUpRequested(count) {
+				w.recordScaleFailure(ScaleFailureReasonTimeout)
+			}
 		} else {
 			effectiveMax := min(capacity, w.originalMaxRunners)
 			w.config.MaxRunners = effectiveMax
 			if w.setMaxRunners != nil {
 				w.setMaxRunners(effectiveMax)
+			}
+			desired := w.config.MinRunners + count
+			if count > 0 && desired > capacity && capacity < w.originalMaxRunners {
+				reason := w.resourceChecker.LimitReason()
+				if reason == "" {
+					reason = ScaleFailureReasonENOSPC
+				}
+				w.logger.Info("Requested runner count exceeds cluster capacity",
+					"desired", desired, "capacity", capacity, "reason", reason)
+				w.recordScaleFailure(reason)
 			}
 			if effectiveMax == 0 {
 				w.logger.Info("No resources available, rejecting all runners")

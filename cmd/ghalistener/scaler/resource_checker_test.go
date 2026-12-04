@@ -127,6 +127,7 @@ func TestAdjustCount_VolcanoQueue_LimitsCapacity(t *testing.T) {
 	n, err := checker.AdjustCount(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, 2, n) // queue wins over node capacity
+	assert.Equal(t, ScaleFailureReasonQuota, checker.LimitReason())
 }
 
 func TestAdjustCount_VolcanoQueue_NodeCapacityWins(t *testing.T) {
@@ -151,6 +152,7 @@ func TestAdjustCount_VolcanoQueue_NodeCapacityWins(t *testing.T) {
 	n, err := checker.AdjustCount(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, 2, n) // node wins over queue
+	assert.Equal(t, ScaleFailureReasonENOSPC, checker.LimitReason())
 }
 
 func TestAdjustCount_VolcanoQueue_Exhausted_RunningCountsBack(t *testing.T) {
@@ -311,6 +313,7 @@ func TestAdjustCount_NoAnnotations_ReturnsRequestedCount(t *testing.T) {
 	n, err := checker.AdjustCount(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, math.MaxInt, n)
+	assert.Empty(t, checker.LimitReason())
 }
 
 func TestAdjustCount_ERSFetchError(t *testing.T) {
@@ -446,6 +449,7 @@ func TestAdjustCount_NoAnnotationsNoLimits_ReturnsMaxInt(t *testing.T) {
 	n, err := checker.AdjustCount(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, math.MaxInt, n)
+	assert.Empty(t, checker.LimitReason())
 }
 
 // --- AdjustCount tests ---
