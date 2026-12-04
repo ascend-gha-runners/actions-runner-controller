@@ -495,6 +495,26 @@ func TestHandleDesiredRunnerCount_NoTimeoutFailureWhenTargetUnchanged(t *testing
 	assert.Empty(t, recorder.reasons)
 }
 
+func TestHandleDesiredRunnerCount_NoTimeoutFailureWhenCapacityCapUnchanged(t *testing.T) {
+	recorder := &fakeScaleFailureRecorder{}
+	w := &Scaler{
+		config:        Config{MinRunners: 0, MaxRunners: 3},
+		targetRunners: 3,
+		patchSeq:      -1,
+		logger:        discardLogger,
+		resourceChecker: &mockResourceChecker{
+			err: errors.New("node list timed out"),
+		},
+		scaleFailureRecorder: recorder,
+		originalMaxRunners:   10,
+	}
+
+	assert.Panics(t, func() {
+		w.HandleDesiredRunnerCount(context.Background(), 5) //nolint:errcheck
+	})
+	assert.Empty(t, recorder.reasons)
+}
+
 func TestHandleDesiredRunnerCount_RecordsTimeoutWhenTargetIncreases(t *testing.T) {
 	recorder := &fakeScaleFailureRecorder{}
 	w := &Scaler{

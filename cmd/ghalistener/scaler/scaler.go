@@ -142,7 +142,7 @@ func (w *Scaler) scaleUpRequested(count int) bool {
 	if count <= 0 {
 		return false
 	}
-	target := min(w.config.MinRunners+count, w.originalMaxRunners)
+	target := min(w.config.MinRunners+count, w.config.MaxRunners)
 	return target > w.targetRunners
 }
 
